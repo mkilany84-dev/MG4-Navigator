@@ -83,3 +83,8 @@ Unit test (needs internet): `gradle :app:testDebugUnitTest` runs a live route an
 ## Known gaps
 No lane guidance, no speed limits, no voice prompts, no traffic, no charging-station search (EV), no offline routing, no night mode.
 Arabic labels on the map depend on the OpenFreeMap style. Reroute is simple (after 3 fixes more than 45 m off route, at most every 15 s).
+
+## 0.5 additions
+Chargers (Open Charge Map export for Egypt, 498 points incl. 11 from OSM; orange = DC/CCS2, green = AC/Type 2), "Nearest charger" button, country picker (Egypt has data; others only set the search country).
+Release APKs are signed with the public AOSP platform test key (v2) because the MG4 SWI68 installer only accepts those (confirmed with a test app on the car).
+Chargers are straight-line sorted, availability is not live, data is from the 2026-04-22 OCM export.

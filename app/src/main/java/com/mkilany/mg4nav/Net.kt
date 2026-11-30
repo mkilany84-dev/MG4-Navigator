@@ -20,18 +20,34 @@ object Config {
 }
 
 object Net {
+    private val http = okhttp3.OkHttpClient.Builder()
+        .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS).readTimeout(20, java.util.concurrent.TimeUnit.SECONDS).build()
+
     fun get(url: String, timeoutMs: Int = 15000): String {
-        val c = URL(url).openConnection() as HttpURLConnection
-        c.connectTimeout = timeoutMs; c.readTimeout = timeoutMs
-        c.setRequestProperty("User-Agent", Config.UA)
-        c.setRequestProperty("Accept", "application/json")
+        val req = okhttp3.Request.Builder().url(url).header("User-Agent", Config.UA).header("Accept", "application/json").build()
         try {
-            if (c.responseCode !in 200..299) throw RuntimeException("HTTP ${c.responseCode} from ${URL(url).host}")
-            return c.inputStream.bufferedReader().use { it.readText() }
-        } finally { c.disconnect() }
+            http.newCall(req).execute().use { r ->
+                if (!r.isSuccessful) throw RuntimeException("HTTP ${r.code} from ${URL(url).host}")
+                return r.body!!.string()
+            }
+        } catch (e: java.io.IOException) {
+            throw RuntimeException("${e.javaClass.simpleName}: ${e.message} (${URL(url).host}; device date ${java.util.Date()})", e)
+        }
     }
 
+    @Volatile var preferEnglish = false
+    @Volatile var lastRouteSource = ""
+
     fun route(from: Pt, to: Pt, log: (String) -> Unit): Route {
+        if (OfflineRouting.router != null) {
+            try { val r = OfflineRouting.route(from, to, preferEnglish); lastRouteSource = "offline"; return r }
+            catch (e: Throwable) { log("offline routing failed (${e.message}), trying online") }
+        }
+        lastRouteSource = "online"
+        return routeOnline(from, to, log)
+    }
+
+    fun routeOnline(from: Pt, to: Pt, log: (String) -> Unit): Route {
         val path = "${from.lon},${from.lat};${to.lon},${to.lat}?overview=full&geometries=geojson&steps=true"
         var last: Exception? = null
         for (base in Config.ROUTERS) {
@@ -47,8 +63,8 @@ object Net {
     data class Place(val name: String, val pt: Pt)
 
     /** Nominatim search limited to Egypt. Policy: max 1 request/s, user initiated only. */
-    fun search(q: String): List<Place> {
-        val url = "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=8&countrycodes=eg&accept-language=en,ar&q=" +
+    fun search(q: String, cc: String = "eg"): List<Place> {
+        val url = "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=8&countrycodes=$cc&accept-language=en,ar&q=" +
             URLEncoder.encode(q, "UTF-8")
         val arr = JSONArray(get(url))
         return (0 until arr.length()).map {

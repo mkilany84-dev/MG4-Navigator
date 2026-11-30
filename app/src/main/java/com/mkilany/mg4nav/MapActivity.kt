@@ -1,5 +1,6 @@
 package com.mkilany.mg4nav
 
+import java.io.File
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
@@ -10,6 +11,7 @@ import android.graphics.Typeface
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -34,6 +36,7 @@ import org.maplibre.android.offline.OfflineRegionError
 import org.maplibre.android.offline.OfflineRegionStatus
 import org.maplibre.android.offline.OfflineTilePyramidRegionDefinition
 import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.PropertyFactory.*
 import org.maplibre.android.style.sources.GeoJsonSource
@@ -80,9 +83,36 @@ class MapActivity : Activity() {
     private var simSpeedUp = 1.0
     private var lastReroute = 0L
     private val logLines = ArrayDeque<String>()
+    private var country = Countries.ALL[0]
+    private var chargers: List<Charger> = emptyList()
 
+    private var lastLoc: Location? = null
+    private var lastLocTime = 0L
+    private var fixCount = 0
+    private var locStarted = false
+    private lateinit var gpsV: TextView
     private val locListener = LocationListener { l: Location ->
+        lastLoc = l; lastLocTime = System.currentTimeMillis(); fixCount++
+        if (fixCount == 1) { follow = true; map?.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(l.latitude, l.longitude), 15.0)) }
         if (sim == null) onFix(Pt(l.latitude, l.longitude), if (l.hasBearing()) l.bearing.toDouble() else lastBearing)
+    }
+    private val gpsTicker = object : Runnable {
+        override fun run() {
+            gpsV.text = gpsState()
+            ui.postDelayed(this, 1000)
+        }
+    }
+    private fun gpsState(): String {
+        if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED)
+            return "GPS: NO LOCATION PERMISSION (tap here to ask again)"
+        val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val l = lastLoc
+        if (l == null) {
+            val provs = lm.allProviders.joinToString(",") { it + (if (try { lm.isProviderEnabled(it) } catch (_: Throwable) { false }) "" else "(off)") }
+            return "GPS: waiting for a fix... providers: " + (if (provs.isEmpty()) "NONE" else provs) + " (tap to restart)"
+        }
+        val age = (System.currentTimeMillis() - lastLocTime) / 1000
+        return String.format(Locale.US, "GPS: %.5f, %.5f  \u00b1%.0f m  %s  %ds ago%s", l.latitude, l.longitude, l.accuracy, l.provider ?: "?", age, if (age > 10) "  (STALE)" else "")
     }
 
     private fun status(s: String) { ui.post { statusV.text = s } }
@@ -94,10 +124,20 @@ class MapActivity : Activity() {
         ar = prefs.getBoolean("ar", false)
         clusterOn = prefs.getBoolean("cluster", true)
         styleIdx = prefs.getInt("style", 0).coerceIn(0, Config.STYLES.size - 1)
+        country = Countries.byCode(prefs.getString("country", "eg") ?: "eg")
+        chargers = try { Chargers.load(this, country) } catch (e: Exception) { emptyList() }
+        MapLibre.getInstance(this)
+        if (Build.VERSION.SDK_INT >= 23) {
+            // One combined request: two separate requestPermissions() calls cancel each other on some units.
+            val need = listOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.ACCESS_FINE_LOCATION)
+                .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+            if (need.isNotEmpty()) requestPermissions(need.toTypedArray(), 9)
+        }
+        try { OfflineMap.start(this) } catch (_: Throwable) {}
+        try { OfflineRouting.start(this) } catch (_: Throwable) {}
         HttpRequestUtil.setOkHttpClient(OkHttpClient.Builder().addInterceptor { ch ->
             ch.proceed(ch.request().newBuilder().header("User-Agent", Config.UA).build())
         }.build())
-        MapLibre.getInstance(this)
         client = SaicMapServiceClient(applicationContext) { status(it) }
         feeder = ClusterFeeder(client, prefs)
         if (clusterOn) client.bind()
@@ -132,7 +172,13 @@ class MapActivity : Activity() {
         // Bottom stats + status
         statsV = TextView(this).apply { textSize = 22f; setTextColor(Color.WHITE); setBackgroundColor(0xE6103060.toInt()); setPadding(dp(16), dp(8), dp(16), dp(8)); visibility = View.GONE }
         statusV = TextView(this).apply { textSize = 13f; setTextColor(Color.BLACK); setBackgroundColor(0xB3FFFFFF.toInt()); setPadding(dp(8), dp(2), dp(8), dp(2)); maxLines = 2 }
-        val bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(statsV); addView(statusV) }
+        gpsV = TextView(this).apply { textSize = 13f; setTextColor(Color.WHITE); setBackgroundColor(0xCC333333.toInt()); setPadding(dp(8), dp(2), dp(8), dp(2)); maxLines = 2
+            setOnClickListener {
+                if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED)
+                    requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION), 7)
+                else { locStarted = false; requestLocation() }
+            } }
+        val bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(statsV); addView(gpsV); addView(statusV) }
         root.addView(bottom, FrameLayout.LayoutParams(dp(640), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.START).apply { setMargins(dp(12), 0, 0, dp(8)) })
 
         // Buttons (right)
@@ -148,6 +194,8 @@ class MapActivity : Activity() {
             addView(btn("Stop") { stopNav(true) })
             addView(btn("Recenter") { follow = true; recenter(true) })
             addView(btn("Map style") { styleIdx = (styleIdx + 1) % Config.STYLES.size; prefs.edit().putInt("style", styleIdx).apply(); loadStyle() })
+            addView(btn("Nearest charger") { nearestChargerDialog() })
+            addView(btn("Country") { countryDialog() })
             addView(btn("Offline maps") { offlineDialog() })
             addView(clusterBtn)
             addView(langBtn)
@@ -157,6 +205,7 @@ class MapActivity : Activity() {
         refreshButtons()
         setContentView(root)
         requestLocation()
+        ui.post(gpsTicker)
     }
 
     private fun refreshButtons() {
@@ -174,24 +223,39 @@ class MapActivity : Activity() {
     // ---------- map ----------
     private fun loadStyle() {
         val m = map ?: return
-        status("Loading map style: ${Config.STYLES[styleIdx].first} (needs internet unless the area is downloaded)")
-        m.setStyle(Style.Builder().fromUri(Config.STYLES[styleIdx].second)) { s ->
+        val offlineOk = OfflineMap.server != null
+        status(if (offlineOk) "Loading offline map style: ${Config.STYLES[styleIdx].first}" else "Loading online map style: ${Config.STYLES[styleIdx].first} (${OfflineMap.info})")
+        val sb = if (offlineOk) Style.Builder().fromJson(OfflineMap.styleJson(this, Config.STYLES[styleIdx].first))
+                 else Style.Builder().fromUri(Config.STYLES[styleIdx].second)
+        m.setStyle(sb) { s ->
             style = s
             s.addSource(GeoJsonSource("route-src"))
             s.addSource(GeoJsonSource("pos-src"))
             s.addSource(GeoJsonSource("dest-src"))
+            s.addSource(GeoJsonSource("chg-src"))
+            s.addLayer(CircleLayer("chg-circle", "chg-src").withProperties(
+                circleRadius(9f), circleColor(Expression.get("color")), circleStrokeColor(Color.WHITE), circleStrokeWidth(2f)))
+            drawChargers()
             s.addLayer(LineLayer("route-casing", "route-src").withProperties(lineColor(Color.parseColor("#0B3D91")), lineWidth(11f), lineCap("round"), lineJoin("round")))
             s.addLayer(LineLayer("route-line", "route-src").withProperties(lineColor(Color.parseColor("#4285F4")), lineWidth(7f), lineCap("round"), lineJoin("round")))
             s.addLayer(CircleLayer("dest-circle", "dest-src").withProperties(circleRadius(10f), circleColor(Color.parseColor("#EA4335")), circleStrokeColor(Color.WHITE), circleStrokeWidth(3f)))
             s.addLayer(CircleLayer("pos-halo", "pos-src").withProperties(circleRadius(18f), circleColor(Color.parseColor("#334285F4"))))
             s.addLayer(CircleLayer("pos-dot", "pos-src").withProperties(circleRadius(9f), circleColor(Color.parseColor("#4285F4")), circleStrokeColor(Color.WHITE), circleStrokeWidth(3f)))
             drawRoute(); drawDest(); lastFix?.let { drawPos(it) }
-            status("Map ready")
+            status(if (offlineOk) "Map ready (offline tiles)" else "Map ready (online tiles)")
         }
     }
 
     private fun src(id: String) = style?.getSourceAs<GeoJsonSource>(id)
     private fun drawPos(p: Pt) { src("pos-src")?.setGeoJson(Point.fromLngLat(p.lon, p.lat)) }
+    private fun drawChargers() {
+        val fs = chargers.filter { it.compatible }.map {
+            val f = Feature.fromGeometry(Point.fromLngLat(it.pt.lon, it.pt.lat))
+            f.addStringProperty("color", if (it.hasDc) "#E8710A" else "#188038")
+            f
+        }
+        src("chg-src")?.setGeoJson(FeatureCollection.fromFeatures(fs))
+    }
     private fun drawDest() {
         val d = dest
         src("dest-src")?.setGeoJson(if (d == null) FeatureCollection.fromFeatures(emptyList<Feature>()) else FeatureCollection.fromFeature(Feature.fromGeometry(Point.fromLngLat(d.lon, d.lat))))
@@ -212,25 +276,24 @@ class MapActivity : Activity() {
 
     // ---------- location ----------
     private fun requestLocation() {
-        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION), 7)
-            return
-        }
+        if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return
         val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
         try {
-            for (prov in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
+            try { lm.removeUpdates(locListener) } catch (_: Throwable) {}
+            for (prov in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)) {
                 if (lm.allProviders.contains(prov)) {
-                    lm.requestLocationUpdates(prov, 1000L, 0f, locListener, Looper.getMainLooper())
-                    lm.getLastKnownLocation(prov)?.let { if (lastFix == null) onFix(Pt(it.latitude, it.longitude), 0.0) }
+                    try { lm.requestLocationUpdates(prov, 1000L, 0f, locListener, Looper.getMainLooper()) } catch (e: Throwable) { status("Location provider $prov failed: ${e.message}") }
+                    try { lm.getLastKnownLocation(prov)?.let { if (lastLoc == null) locListener.onLocationChanged(it) } } catch (_: Throwable) {}
                 }
             }
+            locStarted = true
             status("Location listener started (providers: ${lm.allProviders})")
         } catch (e: SecurityException) { status("Location denied: ${e.message}") }
     }
 
     override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, res: IntArray) {
-        if (code == 7 && res.isNotEmpty() && res[0] == PackageManager.PERMISSION_GRANTED) requestLocation()
-        else status("No location permission. Fix: adb shell pm grant com.mkilany.mg4nav android.permission.ACCESS_FINE_LOCATION")
+        if (code == 9) { OfflineRouting.start(this); if (OfflineMap.start(this)) loadStyle() }
+        requestLocation()
     }
 
     private fun onFix(p: Pt, bearing: Double) {
@@ -278,10 +341,11 @@ class MapActivity : Activity() {
         status("Calculating route...")
         io.execute {
             try {
+                Net.preferEnglish = !ar
                 val r = Net.route(from, d) { status(it) }
                 ui.post {
                     route = r; guidance = Guidance(r); drawRoute()
-                    status("Route: ${Texts.fmtDist(r.distance, false)}, ${(r.duration / 60).roundToInt()} min, ${r.steps.size} steps")
+                    status("Route (${Net.lastRouteSource}): ${Texts.fmtDist(r.distance, false)}, ${(r.duration / 60).roundToInt()} min, ${r.steps.size} steps")
                     if (!keepNav) {
                         val bb = LatLngBounds.Builder()
                         r.pts.forEachIndexed { i, q -> if (i % 10 == 0) bb.include(LatLng(q.lat, q.lon)) }
@@ -342,7 +406,7 @@ class MapActivity : Activity() {
 
     // ---------- search ----------
     private fun searchDialog() {
-        val et = EditText(this).apply { hint = "Place, street or address in Egypt"; inputType = InputType.TYPE_CLASS_TEXT }
+        val et = EditText(this).apply { hint = "Place, street or address in ${country.name}"; inputType = InputType.TYPE_CLASS_TEXT }
         AlertDialog.Builder(this).setTitle("Search (OpenStreetMap)").setView(et)
             .setPositiveButton("Search") { _, _ ->
                 val q = et.text.toString().trim()
@@ -350,7 +414,7 @@ class MapActivity : Activity() {
                 status("Searching...")
                 io.execute {
                     try {
-                        val res = Net.search(q)
+                        val res = Net.search(q, country.code)
                         ui.post {
                             if (res.isEmpty()) status("No results")
                             else AlertDialog.Builder(this).setTitle("Results")
@@ -382,11 +446,39 @@ class MapActivity : Activity() {
         return t
     }
 
+    private fun pickMapFile() {
+        val i = android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).addCategory(android.content.Intent.CATEGORY_OPENABLE).setType("*/*")
+        try { startActivityForResult(i, 21) } catch (e: Throwable) { status("No file picker on this unit: ${e.message}. Copy egypt.mbtiles into the MG4Nav folder instead.") }
+    }
+
+    override fun onActivityResult(req: Int, res: Int, data: android.content.Intent?) {
+        super.onActivityResult(req, res, data)
+        val uri = data?.data ?: return
+        if (req != 21 || res != Activity.RESULT_OK) return
+        Thread {
+            try {
+                val dir = getExternalFilesDir(null) ?: filesDir
+                val dst = File(dir, "egypt.mbtiles")
+                var n = 0L
+                contentResolver.openInputStream(uri)!!.use { ins -> dst.outputStream().use { o ->
+                    val buf = ByteArray(1 shl 20)
+                    while (true) { val r = ins.read(buf); if (r < 0) break; o.write(buf, 0, r); n += r; if (n % (16L shl 20) < (1 shl 20)) status("Copying map file: ${n / 1_000_000} MB") }
+                } }
+                ui.post { OfflineMap.server?.stop(); OfflineMap.server = null; if (OfflineMap.start(this)) loadStyle(); status(OfflineMap.info) }
+            } catch (e: Throwable) { status("Copy failed: ${e.message}") }
+        }.start()
+    }
+
     private fun offlineDialog() {
-        val items = areas.map { it.name }.toTypedArray() + arrayOf("Delete all downloaded maps")
-        AlertDialog.Builder(this).setTitle("Download for offline (OpenFreeMap, one area at a time)")
+        val items = arrayOf("Offline map file: re-scan", "Offline map file: choose file (copies into the app)") + areas.map { "Online download: " + it.name }.toTypedArray() + arrayOf("Delete downloaded online maps")
+        AlertDialog.Builder(this).setTitle(OfflineMap.info + "\n" + OfflineRouting.info)
             .setItems(items) { _, i ->
-                if (i == areas.size) deleteOffline() else downloadArea(areas[i])
+                when (i) {
+                    0 -> { OfflineRouting.start(this); if (OfflineMap.start(this)) { loadStyle() }; status(OfflineMap.info + " | " + OfflineRouting.info) }
+                    1 -> pickMapFile()
+                    items.size - 1 -> deleteOffline()
+                    else -> downloadArea(areas[i - 2])
+                }
             }.show()
     }
 
@@ -430,6 +522,34 @@ class MapActivity : Activity() {
         })
     }
 
+    private fun nearestChargerDialog() {
+        if (chargers.isEmpty()) { status("No charger data for ${country.name} yet"); return }
+        val from = lastFix ?: run {
+            val c = map?.cameraPosition?.target
+            if (c != null) { status("No GPS fix: using the map centre"); Pt(c.latitude, c.longitude) } else return
+        }
+        val list = Chargers.nearest(chargers, from, 6)
+        val labels = list.map { (c, d) ->
+            val km = String.format(Locale.US, "%.1f km", d / 1000)
+            "$km  ${c.title.take(40)}${if (c.town.isNotBlank()) ", ${c.town}" else ""}\n${c.describe()}${if (c.source == "osm") " (OSM)" else ""}"
+        }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("Nearest chargers (straight line, Type 2 / CCS2)")
+            .setItems(labels) { _, i -> routeTo(list[i].first.pt) }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    private fun countryDialog() {
+        val names = Countries.ALL.map { it.name + if (it.chargerAsset == null) " (no chargers yet)" else "" }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("Country (search area + charger data)").setItems(names) { _, i ->
+            country = Countries.ALL[i]
+            prefs.edit().putString("country", country.code).apply()
+            chargers = try { Chargers.load(this, country) } catch (e: Exception) { emptyList() }
+            drawChargers()
+            map?.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(country.lat, country.lon), country.zoom), 800)
+            status("Country: ${country.name}, ${chargers.size} chargers")
+        }.show()
+    }
+
     private fun helpDialog() {
         AlertDialog.Builder(this).setTitle("How to test").setMessage(
             "1. Run 'MG4 Cluster Test (M1)' first and note the guide start/finish values that make the cluster react.\n" +
@@ -437,8 +557,8 @@ class MapActivity : Activity() {
             "3. Parked: press Simulate x1 or x5. Watch the banner and the cluster.\n" +
             "4. On the road: Start (GPS). Passenger sets the route, driver does not touch the screen.\n" +
             "5. Stop ends guidance on the cluster. If the cluster stays stuck: force-stop the app and cycle ignition.\n" +
-            "Routing and search need internet. Map tiles work offline only for areas you downloaded.\n" +
-            "Map data: OpenStreetMap contributors, OpenFreeMap."
+            "Routing and search still need internet. Map tiles work offline from egypt.mbtiles (see Offline maps).\n" +
+            "Map data: OpenStreetMap contributors, OpenFreeMap. Chargers: Open Charge Map (CC BY 4.0, per-POI data providers) and OpenStreetMap. Orange dots = DC fast (CCS2), green = AC (Type 2). Availability is not live."
         ).setPositiveButton("OK", null).show()
     }
 
