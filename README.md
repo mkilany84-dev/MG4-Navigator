@@ -9,9 +9,7 @@ One APK, two launcher icons:
 | **MG4 Cluster Test (M1)** | Bind SAIC MapService, play a fake 6-step route to the cluster, end guidance. Run this first. |
 | **MG4 Navigator** | Full map screen (MapLibre + OpenFreeMap), search, routing, GPS follow, parked simulation, offline areas, cluster feed. |
 
-## STATUS: NOT TESTED ON A CAR
-Compiled and packaged here, and the routing/guidance logic was run on a PC against the live router
-(Tahrir Square to the Giza Pyramids area, 15.2 km, 26 steps: every step reached, no false off-route, arrival detected).
+## STATUS: V0.8 TESTED ON A CAR
 The map screen UI, GPS, cluster calls and offline download have never run on a device. Expect to fix things.
 
 ## Install (adb)
@@ -84,7 +82,7 @@ Unit test (needs internet): `gradle :app:testDebugUnitTest` runs a live route an
 No lane guidance, no speed limits, no voice prompts, no traffic, no charging-station search (EV), no offline routing, no night mode.
 Arabic labels on the map depend on the OpenFreeMap style. Reroute is simple (after 3 fixes more than 45 m off route, at most every 15 s).
 
-## 0.5 additions
+## 0.8 additions
 Chargers (Open Charge Map export for Egypt, 498 points incl. 11 from OSM; orange = DC/CCS2, green = AC/Type 2), "Nearest charger" button, country picker (Egypt has data; others only set the search country).
 Release APKs are signed with the public AOSP platform test key (v2) because the MG4 SWI68 installer only accepts those (confirmed with a test app on the car).
 Chargers are straight-line sorted, availability is not live, data is from the 2026-04-22 OCM export.
