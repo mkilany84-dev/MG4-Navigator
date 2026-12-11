@@ -37,7 +37,7 @@ data class Charger(
 object Chargers {
     fun load(ctx: Context, c: Country): List<Charger> {
         val asset = c.chargerAsset ?: return emptyList()
-        val txt = ctx.assets.open(asset).bufferedReader().use { it.readText() }
+        val txt = overrideText(ctx) ?: ctx.assets.open(asset).bufferedReader().use { it.readText() }
         val arr = JSONArray(txt)
         return (0 until arr.length()).map {
             val o = arr.getJSONObject(it)
@@ -45,6 +45,16 @@ object Chargers {
             Charger(o.getString("s"), o.getLong("id"), Pt(o.getDouble("lat"), o.getDouble("lon")), o.optString("t"), o.optString("town"),
                 (0 until ca.length()).map { i -> val x = ca.getJSONArray(i); intArrayOf(x.getInt(0), x.getInt(1), x.getInt(2)) })
         }
+    }
+
+    /** Item 18: a downloaded Open Charge Map override wins over the bundled snapshot when it parses and is sane. */
+    private fun overrideText(ctx: Context): String? {
+        val f = Ocm.overrideFile(ctx)
+        if (!f.exists()) return null
+        return try {
+            val txt = f.readText()
+            if (JSONArray(txt).length() >= 50) txt else null
+        } catch (e: Exception) { null }
     }
 
     /** Nearest first by straight-line distance. Compatible plugs only unless [all]. */

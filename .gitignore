@@ -1,0 +1,8 @@
+build/
+.gradle/
+local.properties
+*.iml
+.idea/
+
+# local API keys: never commit
+keys.local.properties

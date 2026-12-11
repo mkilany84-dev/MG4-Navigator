@@ -11,6 +11,7 @@ import java.io.StringWriter
 class CrashApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        try { Places.init(this) } catch (_: Throwable) {}
         val prev = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
             try {

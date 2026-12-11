@@ -34,6 +34,9 @@ public class OfflineRouter {
     private final RandomAccessFile raf;
     private int[] distF, distB, predF, predB;
     private int[] touchedF, touchedB; private int nF, nB;
+    private int resCount = 0; private int[] resNode = new int[0], resFromE = new int[0], resToE = new int[0];
+    private final int[] pen;
+    private int[] lastEdges = new int[0];
 
     public OfflineRouter(File f) throws Exception {
         raf = new RandomAccessFile(f, "r");
@@ -60,10 +63,34 @@ public class OfflineRouter {
         long cells = (long) rows * cols;
         cellOff = sec(mb, pos, (int) cells + 1); pos += 4L * (cells + 1);
         cellEdges = sec(mb, pos, CE);
+        if (mb.getInt(4) >= 2) {
+            resCount = mb.getInt(60);
+            if (resCount > 0) {
+                long off = ch.size() - 12L * resCount;
+                ByteBuffer rb = mb.duplicate(); rb.order(ByteOrder.LITTLE_ENDIAN);
+                rb.position((int) off); rb.limit((int) (off + 12L * resCount));
+                IntBuffer ib = rb.asIntBuffer();
+                resNode = new int[resCount]; resFromE = new int[resCount]; resToE = new int[resCount];
+                for (int i = 0; i < resCount; i++) { resNode[i] = ib.get(i * 3); resFromE[i] = ib.get(i * 3 + 1); resToE[i] = ib.get(i * 3 + 2); }
+            }
+        }
         distF = new int[N]; distB = new int[N]; predF = new int[N]; predB = new int[N];
         Arrays.fill(distF, INF); Arrays.fill(distB, INF);
         touchedF = new int[1 << 16]; touchedB = new int[1 << 16];
+        pen = new int[E];
+        int tc = 0;
+        for (int e = 0; e < E; e++) if (((ed.get(e * 7 + 6) >> 24) & 1) != 0) tc++;
+        tollEdges = tc;
     }
+
+    // ---- item 21/22: route options (set by the UI before routing)
+    /** 0 = fastest, 1 = shortest distance. */
+    public static volatile int mode = 0;
+    public static volatile boolean avoidHighways = false;
+    public static volatile boolean avoidTolls = false;
+    /** Edges flagged as toll in the loaded file; 0 means the file predates toll data (avoid-tolls then does nothing). */
+    public int tollEdges = 0;
+    private boolean toll(int e) { return ((eMeta(e) >> 24) & 1) != 0; }
 
     private static IntBuffer sec(MappedByteBuffer mb, long pos, int n) {
         ByteBuffer d = mb.duplicate(); d.order(ByteOrder.LITTLE_ENDIAN);
@@ -86,7 +113,35 @@ public class OfflineRouter {
     private boolean roundabout(int e) { return ((eMeta(e) >> 10) & 1) != 0; }
     private int cls(int e) { return (eMeta(e) >> 12) & 15; }
 
-    private int cost(int e) { return (int) (eLen(e) * 3.6 / speed(e)) + 10; }          // deciseconds + junction delay
+    /** Cost in seconds: free-flow time weighted by road class, plus a junction delay. */
+    /** True when turning from edge [from] into edge [to] at [node] is banned by an OSM turn restriction. */
+    private boolean forbidden(int node, int from, int to) {
+        int lo = 0, hi = resCount - 1;
+        while (lo <= hi) {
+            int mid = (lo + hi) >>> 1;
+            int c = resNode[mid] != node ? Integer.compare(resNode[mid], node)
+                  : (resFromE[mid] != from ? Integer.compare(resFromE[mid], from) : Integer.compare(resToE[mid], to));
+            if (c == 0) return true;
+            if (c < 0) lo = mid + 1; else hi = mid - 1;
+        }
+        return false;
+    }
+
+    private int cost(int e) {
+        int c;
+        if (mode == 1) c = (int) Math.round(eLen(e) / 10.0 / 13.9);   // shortest: distance at a flat 50 km/h, ignores speed and class
+        else c = (int) Math.round(seconds(eLen(e) / 10.0, e) * classFactor(e));
+        if (avoidHighways) { int k = cls(e); if (k == 0 || k == 1 || k == 9 || k == 10) c = c * 5; }
+        if (avoidTolls && toll(e)) c = c * 20 + 600;
+        if (pen[e] != 0) c = c * pen[e] / 100;   // alternative-route search: make the chosen path expensive
+        return c + JUNCTION_SEC;
+    }
+    /** Long trips should stay on the big roads instead of rat-running through service lanes. */
+    private static final double[] CLASS_COST = {0.92, 0.94, 0.96, 1.00, 1.04, 1.10, 1.18, 1.35, 1.45, 0.95, 0.96, 0.97, 1.00, 1.04};
+    private double classFactor(int e) { int c = cls(e); return (c >= 0 && c < CLASS_COST.length) ? CLASS_COST[c] : 1.10; }
+    private static final int JUNCTION_SEC = 5;
+    /** Turning back onto the edge you came from costs this much: kills the silly U-turns. */
+    private static final int UTURN_SEC = 120;
     private double seconds(double meters, int e) { return meters / (speed(e) / 3.6); }
 
     private String name(int id, boolean en) {
@@ -171,9 +226,75 @@ public class OfflineRouter {
     private void touchB(int v) { if (nB == touchedB.length) touchedB = Arrays.copyOf(touchedB, nB * 2); touchedB[nB++] = v; }
     private void reset() { for (int i = 0; i < nF; i++) distF[touchedF[i]] = INF; for (int i = 0; i < nB; i++) distB[touchedB[i]] = INF; nF = 0; nB = 0; }
 
+    /** Up to k nearest distinct snapped edges, best first. Throws like snap() when no road is in range. */
+    private List<Snap> snapK(double lat, double lon, int k) {
+        int r0 = (int) Math.floor((lat * 1e6 - minLat) / cell), c0 = (int) Math.floor((lon * 1e6 - minLon) / cell);
+        ArrayList<Snap> best = new ArrayList<Snap>();
+        int foundRing = -1;
+        for (int ring = 0; ring <= 8; ring++) {
+            if (!best.isEmpty() && ring > foundRing + 3) break;
+            for (int r = r0 - ring; r <= r0 + ring; r++) for (int c = c0 - ring; c <= c0 + ring; c++) {
+                if (Math.max(Math.abs(r - r0), Math.abs(c - c0)) != ring) continue;
+                if (r < 0 || r >= rows || c < 0 || c >= cols) continue;
+                int cellId = r * cols + c;
+                for (int i = cellOff.get(cellId); i < cellOff.get(cellId + 1); i++) {
+                    int e = cellEdges.get(i);
+                    boolean dup = false;
+                    for (Snap b : best) if (b.edge == e) { dup = true; break; }
+                    if (dup) continue;
+                    Snap s = snapEdge(e, lat, lon);
+                    if (best.size() < k) { if (best.isEmpty()) foundRing = ring; insertSorted(best, s); }
+                    else if (s.dist < best.get(best.size() - 1).dist) { best.remove(best.size() - 1); insertSorted(best, s); }
+                }
+            }
+        }
+        if (best.isEmpty()) throw new RuntimeException("No road within 8 km of " + lat + "," + lon);
+        return best;
+    }
+
+    private static void insertSorted(ArrayList<Snap> a, Snap s) {
+        int i = a.size();
+        while (i > 0 && a.get(i - 1).dist > s.dist) i--;
+        a.add(i, s);
+    }
+
     /** Routes between two coordinates. Throws if no route. */
+    /** Speed limit of the edge under a position: [limit km/h, 1 when posted in OSM / 0 when it is a road-class default]. */
+    public int[] limitAt(double lat, double lon) {
+        Snap s = snap(lat, lon);
+        if (s == null) return null;
+        int lim = (eMeta(s.edge) >> 16) & 0x7f;
+        if (lim <= 0) return null;
+        return new int[]{lim, (eMeta(s.edge) >> 23) & 1};
+    }
+
+    private Snap lastS, lastT;
+
+    /**
+     * Routes between two coordinates. The nearest snapped road can be a small disconnected
+     * island (mall or compound service roads), so when the search finds no connection the
+     * next nearest start/destination roads are tried before giving up.
+     */
     public synchronized Result route(double fLat, double fLon, double tLat, double tLon) {
-        Snap S = snap(fLat, fLon), T = snap(tLat, tLon);
+        List<Snap> ss = snapK(fLat, fLon, 3), ts = snapK(tLat, tLon, 3);
+        int[][] order = {{0, 0}, {0, 1}, {1, 0}, {0, 2}, {1, 1}, {2, 0}};
+        RuntimeException lastFail = null;
+        for (int[] o : order) {
+            if (o[0] >= ss.size() || o[1] >= ts.size()) continue;
+            Snap S = ss.get(o[0]), T = ts.get(o[1]);
+            try {
+                Result r = route(S, T);
+                lastS = S; lastT = T;
+                return r;
+            } catch (RuntimeException e) {
+                if (!"No route found".equals(e.getMessage())) throw e;
+                lastFail = e;
+            }
+        }
+        throw lastFail != null ? lastFail : new RuntimeException("No route found");
+    }
+
+    private Result route(Snap S, Snap T) {
         reset();
         Heap hf = new Heap(), hb = new Heap();
         int best = INF, meet = -1;
@@ -181,17 +302,17 @@ public class OfflineRouter {
         double sL = eLen(S.edge) / 10.0, tL = eLen(T.edge) / 10.0;
         // forward seeds
         int sOw = oneway(S.edge);
-        if (sOw != 2) seedF(hf, sB, (int) (seconds(sL - S.along, S.edge) * 10));
-        if (sOw != 1) seedF(hf, sA, (int) (seconds(S.along, S.edge) * 10));
+        if (sOw != 2) seedF(hf, sB, (int) seconds(sL - S.along, S.edge));
+        if (sOw != 1) seedF(hf, sA, (int) seconds(S.along, S.edge));
         // backward seeds
         int tOw = oneway(T.edge);
-        if (tOw != 2) seedB(hb, tA, (int) (seconds(T.along, T.edge) * 10));
-        if (tOw != 1) seedB(hb, tB, (int) (seconds(tL - T.along, T.edge) * 10));
+        if (tOw != 2) seedB(hb, tA, (int) seconds(T.along, T.edge));
+        if (tOw != 1) seedB(hb, tB, (int) seconds(tL - T.along, T.edge));
         for (int i = 0; i < nF; i++) { int v = touchedF[i]; if (distB[v] < INF && distF[v] + distB[v] < best) { best = distF[v] + distB[v]; meet = v; } }
         int direct = INF; boolean directFwd = true;
         if (S.edge == T.edge) {
-            if (T.along >= S.along && sOw != 2) { direct = (int) (seconds(T.along - S.along, S.edge) * 10); directFwd = true; }
-            else if (T.along < S.along && sOw != 1) { direct = (int) (seconds(S.along - T.along, S.edge) * 10); directFwd = false; }
+            if (T.along >= S.along && sOw != 2) { direct = (int) seconds(T.along - S.along, S.edge); directFwd = true; }
+            else if (T.along < S.along && sOw != 1) { direct = (int) seconds(S.along - T.along, S.edge); directFwd = false; }
         }
         while (hf.n > 0 || hb.n > 0) {
             long tf = hf.peek() >>> 32, tb = hb.peek() >>> 32;
@@ -206,6 +327,8 @@ public class OfflineRouter {
                     int code = adj.get(i), e = code >> 1;
                     int w = (code & 1) == 0 ? eB(e) : eA(e);
                     int nc = c + cost(e);
+                    if (predF[v] != SEED && (predF[v] >> 1) == e) nc += UTURN_SEC;
+                    if (resCount > 0 && predF[v] != SEED && forbidden(v, predF[v] >> 1, e)) continue;
                     if (nc < distF[w]) {
                         if (distF[w] == INF) touchF(w);
                         distF[w] = nc; predF[w] = code; hf.push(((long) nc << 32) | w);
@@ -219,6 +342,7 @@ public class OfflineRouter {
                     int code = radj.get(i), e = code >> 1;
                     int w = (code & 1) == 0 ? eA(e) : eB(e);   // node the edge comes from
                     int nc = c + cost(e);
+                    if (predB[v] != SEED && (predB[v] >> 1) == e) nc += UTURN_SEC;
                     if (nc < distB[w]) {
                         if (distB[w] == INF) touchB(w);
                         distB[w] = nc; predB[w] = code; hb.push(((long) nc << 32) | w);
@@ -254,7 +378,38 @@ public class OfflineRouter {
             if (lastNode == tA && tOw != 2) segs.add(partial(T.edge, true, 0, T.along, false));
             else segs.add(reverseOf(partial(T.edge, false, T.along, tL, false)));
         }
+        int[] pe = new int[segs.size()];
+        for (int i = 0; i < pe.length; i++) pe[i] = segs.get(i).edge;
+        lastEdges = pe;
         return build(segs);
+    }
+
+    /**
+     * Best route plus, when a meaningfully different one exists, an alternative (index 0 is the best).
+     * The alternative comes from re-routing with the chosen path penalised 1.7x; it is kept only
+     * when it is at most 1.6x the distance and shares less than 70% of the main route's edges.
+     */
+    public synchronized Result[] routeWithAlt(double fLat, double fLon, double tLat, double tLon) {
+        Result main = route(fLat, fLon, tLat, tLon);
+        Result[] one = new Result[]{main};
+        int[] e1 = lastEdges;
+        if (e1.length < 3) return one;
+        for (int e : e1) pen[e] = 170;
+        try {
+            Result alt = route(lastS, lastT);
+            int[] e2 = lastEdges;
+            if (alt.distance > main.distance * 1.6 || alt.distance < main.distance * 0.5) return one;
+            java.util.HashSet<Integer> s2 = new java.util.HashSet<Integer>();
+            for (int e : e2) s2.add(e);
+            int common = 0;
+            for (int e : e1) if (s2.contains(e)) common++;
+            if (e1.length > 0 && common * 100 >= e1.length * 70) return one;
+            return new Result[]{main, alt};
+        } catch (RuntimeException x) {
+            return one;
+        } finally {
+            for (int e : e1) pen[e] = 0;
+        }
     }
 
     private void seedF(Heap h, int node, int c) { if (c < distF[node]) { if (distF[node] == INF) touchF(node); distF[node] = c; predF[node] = SEED; h.push(((long) c << 32) | node); } }
@@ -358,7 +513,7 @@ public class OfflineRouter {
         Result r = new Result(); r.lat = new double[P]; r.lon = new double[P]; r.cum = new double[P];
         for (int i = 0; i < P; i++) { r.lat[i] = pts.get(i)[0]; r.lon[i] = pts.get(i)[1]; if (i > 0) r.cum[i] = r.cum[i - 1] + d(r.lat[i - 1], r.lon[i - 1], r.lat[i], r.lon[i]); }
         r.distance = r.cum[P - 1];
-        double totalSec = 0; for (Seg s : segs) totalSec += s.sec; r.duration = totalSec;
+        double totalSec = 0; for (Seg s : segs) totalSec += s.sec; r.duration = totalSec + Math.max(0, segs.size() - 1) * JUNCTION_SEC;
         // maneuvers
         List<int[]> st = new ArrayList<int[]>(); // [ptsIdx, exit, segIdx, kind]
         List<String> types = new ArrayList<String>(), mods = new ArrayList<String>();

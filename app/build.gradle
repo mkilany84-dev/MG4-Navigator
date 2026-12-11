@@ -2,17 +2,31 @@ plugins {
     id 'com.android.application'
     id 'org.jetbrains.kotlin.android'
 }
+
+// 1.47: API keys live in keys.local.properties, which is untracked and gitignored, so a source push can never
+// carry them. The public build runs with -PnoKeys=1 and gets empty strings.
+def keysFile = rootProject.file('keys.local.properties')
+def keysProps = new Properties()
+if (keysFile.exists()) keysFile.withInputStream { keysProps.load(it) }
+def noKeys = project.hasProperty('noKeys')
+def tomtomKey = noKeys ? '' : (keysProps.getProperty('tomtom') ?: '')
+def ocmKey = noKeys ? '' : (keysProps.getProperty('ocm') ?: '')
+if (!noKeys && !keysFile.exists())
+    logger.warn("WARNING: no keys.local.properties: this build has no TomTom key and no Open Charge Map key.")
 android {
     namespace 'com.mkilany.mg4nav'
     compileSdk 34
     lint { checkReleaseBuilds false; abortOnError false }
+    buildFeatures { buildConfig true }
     defaultConfig {
-        applicationId "com.mkilany.${project.findProperty("appId") ?: "nav"}"
+        applicationId "com.mkilany.${project.findProperty("appId") ?: "mg4nav"}"
         minSdk 21
         ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
         targetSdk 28
-        versionCode 20
-        versionName "1.0"
+        versionCode 63
+        versionName "1.52"
+        buildConfigField "String", "TOMTOM_KEY", "\"${tomtomKey}\""
+        buildConfigField "String", "OCM_KEY", "\"${ocmKey}\""
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_1_8; targetCompatibility JavaVersion.VERSION_1_8 }
     signingConfigs {
@@ -30,6 +44,7 @@ android {
 dependencies {
     implementation 'org.maplibre.gl:android-sdk:11.5.2'
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'org.conscrypt:conscrypt-android:2.5.3'
 }
 dependencies {
     testImplementation 'junit:junit:4.13.2'

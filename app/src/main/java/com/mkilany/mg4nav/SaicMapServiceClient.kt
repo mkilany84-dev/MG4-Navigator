@@ -34,10 +34,18 @@ class SaicMapServiceClient(private val ctx: Context, private val log: (String) -
     private var binder: IBinder? = null
     val isConnected: Boolean get() = binder?.isBinderAlive == true
 
+    /** 1.40: a transaction issued before the binder is alive is kept here and flushed on connect. */
+    private data class Pending(val code: Int, val name: String, val write: (Parcel) -> Unit)
+    private val pending = ArrayList<Pending>()
+    /** Called after a (re)connect has flushed the queue, so the feeder can re-assert guidance. */
+    @Volatile var onConnected: (() -> Unit)? = null
+
     private val conn = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, service: IBinder) {
             binder = service
             log("MapService connected")
+            flush()
+            try { onConnected?.invoke() } catch (_: Throwable) {}
         }
         override fun onServiceDisconnected(name: ComponentName) {
             binder = null
@@ -59,10 +67,27 @@ class SaicMapServiceClient(private val ctx: Context, private val log: (String) -
         log("unbound")
     }
 
-    /** Runs one transaction; returns first int of the reply (0 if none), or null on failure. */
+    /** Sends everything queued while the binder was down, in order. */
+    private fun flush() {
+        val b = binder ?: return
+        if (!b.isBinderAlive) return
+        val list = synchronized(pending) { ArrayList(pending).also { pending.clear() } }
+        if (list.isNotEmpty()) log("flushing " + list.size + " queued")
+        for (p in list) tx(p.code, p.name, p.write)
+    }
+
+    /**
+     * Runs one transaction; returns the first int of the reply (0 if none), or null when it did not reach the car.
+     * 1.40: bind() is asynchronous, so a transaction issued before the service is connected is queued here
+     * instead of being dropped, and the guidance setup is no longer lost.
+     */
     private fun tx(code: Int, name: String, write: (Parcel) -> Unit): Int? {
         val b = binder
-        if (b == null || !b.isBinderAlive) { log("$name: not connected"); return null }
+        if (b == null || !b.isBinderAlive) {
+            synchronized(pending) { if (pending.size >= 40) pending.removeAt(0); pending.add(Pending(code, name, write)) }
+            log("$name: queued (not connected)")
+            return null
+        }
         val data = Parcel.obtain()
         val reply = Parcel.obtain()
         return try {

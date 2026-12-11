@@ -1,0 +1,3 @@
+Voice clips generated offline with Piper (https://github.com/OHF-Voice/piper1-gpl).
+Arabic: voice ar_JO-clartts-medium, trained on ClArTTS (CC BY 4.0, https://www.clartts.com/), fine-tuned from rdh (CC0).
+English: voice en_US-joe-medium, dataset CC0 (https://github.com/OHF-Voice/voice-datasets), fine-tuned from rdh (CC0).
