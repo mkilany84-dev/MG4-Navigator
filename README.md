@@ -5,8 +5,8 @@ screen and sends turn-by-turn instructions to the driver's instrument cluster.
 
 Built for one car, shared in case it is useful for another one. Not affiliated with MG or SAIC.
 
-- Version: 1.0 (build 36), the first stable public release. The source tree also builds a personal variant with extra
-  features (the mini-map in the driver's cluster and the satellite style); those are not part of this release.
+- Version: 1.0 (build 38), the first stable public release. The source tree builds the same app as a personal variant
+  too; the only difference is that the public build carries no API keys and each user enters their own.
 - Package: `com.mkilany.nav`
 - Requires: Android 5.0 or newer (minSdk 21), confirmed working on an MG4 SWI68 R67 running Android 9
 - Price: free, no ads, no accounts, no tracking
@@ -45,6 +45,8 @@ The APK is in the **Releases** section of this repository, not in the source tre
 **Driver's cluster (IPK)**
 - Turn arrow, distance, street name and remaining time are mirrored to the instrument cluster through the car's own
   map service, including after leaving the app with Home and coming back.
+- The cluster media page can show a live mini-map that follows the route, with street names, and clears itself when
+  guidance stops.
 - **MG4 Cluster Test (M1)** is a second launcher icon for finding the guide start/finish values your unit accepts, if
   the cluster does not react.
 
@@ -68,7 +70,7 @@ The APK is in the **Releases** section of this repository, not in the source tre
 4. If the unit says **"There was a problem parsing the package"**, copy the APK to the head unit's internal storage and
    install it from there. This unit has refused installs straight from some sticks even when the file is intact.
 5. Verify the file first: the byte size and SHA-256 of every release are on its release page.
-   On Windows: `certutil -hashfile MG4Nav-1.12.apk SHA256`.
+   On Windows: `certutil -hashfile MG4Nav-1.0-38.apk SHA256`.
 
 Notes
 - The APK is signed with the platform key of this head unit family. That is what makes the unit accept it; a normal
@@ -104,7 +106,8 @@ Notes
   are untested.
 - **The interface is sized in raw pixels** for this unit's screen. On a different resolution the buttons may look too
   large or too small.
-- **No satellite imagery.** It needs a commercial imagery key, so it is not in this build.
+- **The satellite style needs internet.** It draws Esri World Imagery, which is not stored offline, so it is blank
+  without a hotspot. The offline vector map does not need it.
 - **Live traffic and TomTom search need your own TomTom key.** Paste one in Settings > Map and the traffic layer and
   TomTom online search switch on; without a key the app searches the local index, then Photon, then Nominatim, and draws
   no traffic. The key stays on the device.
@@ -141,6 +144,21 @@ A build with no keys at all is fine: `./gradlew -PnoKeys=1 :app:assembleUniversa
 charger refresh are then simply off, and the app still works offline. This is how the public release is built: it
 carries no key of anybody's, and each user who wants those features enters their own in the settings.
 
+To reproduce the 1.0 public release exactly, use the script in the tree:
+
+```bash
+./build.sh public     # versionName 1.0, versionCode 38, no keys, applicationId com.mkilany.nav
+```
+
+and for the personal variant, with your own keys from `keys.local.properties`:
+
+```bash
+./build.sh            # the version in app/build.gradle (1.52 / 63)
+```
+
+Both write an unsigned APK; sign it with the platform key your head unit trusts before installing (see the end of this
+section).
+
 Then align and sign the unsigned APK with `zipalign -p 4` and `apksigner`, using a key the head unit accepts. A debug
 key will not install on the car.
 
@@ -173,7 +191,7 @@ key will not install on the car.
 
 تطبيق ملاحة لشاشة MG4 (وحدة SWI68 R67، أندرويد 9): خريطة على شاشة الوسط، وإرشاد اللفات على شاشة العدادات.
 
-- الإصدار 1.0 (بناء 36)، أول إصدار مستقر، اسم الحزمة `com.mkilany.nav`
+- الإصدار 1.0 (بناء 38)، أول إصدار مستقر، اسم الحزمة `com.mkilany.nav`
 - مجاني، بدون إعلانات أو حسابات
 - ملف الـ APK موجود في صفحة **Releases** وليس داخل الكود
 
