@@ -537,7 +537,7 @@ class MapActivity : Activity() {
         val sinAlt = Math.sin(la) * Math.sin(decl) + Math.cos(la) * Math.cos(decl) * Math.cos(h)
         return sinAlt < Math.sin(Math.toRadians(-2.0))
     }
-    private fun styleNameNow(): String = when (styleMode) { 1 -> "clean"; 2 -> "clean-night"; 3 -> if (BuildVariant.PUBLIC) "clean" else "sat"; else -> if (isNightNow()) "clean-night" else "clean" }
+    private fun styleNameNow(): String = when (styleMode) { 1 -> "clean"; 2 -> "clean-night"; 3 -> "sat"; else -> if (isNightNow()) "clean-night" else "clean" }
 
     /** 1.42: ask for a fresh car decision on a worker thread (at most once every 3 s); the UI never blocks on it. */
     private fun dnKick() {
@@ -2528,7 +2528,7 @@ class MapActivity : Activity() {
                 "4. علامة البطارية تحت اسم الشارع بتوريك النسبة والمدى من العربية نفسها. تنبيه البطارية الضعيفة (20% أو 15%) من متقدم، وبيقترح أقرب شاحن.\n" +
                 "5. والعربية واقفة: جرّب محاكاة x1 أو x5 من متقدم.\n" +
                 "6. على الطريق: الراكب هو اللي يحدد المسار، السواق ما يلمسش الشاشة. إيقاف بينهي الإرشاد. لو العداد علّق: اعمل force-stop للتطبيق واقفل الكونتاكت وافتحه.\n\n" +
-                "بيانات الخريطة: \u00a9 مساهمو OpenStreetMap وOpenFreeMap. صور القمر الصناعي: Source: Esri, Vantor, Earthstar Geographics, and the GIS User Community. الشواحن: Open Charge Map (CC BY 4.0) وOpenStreetMap. المرور: TomTom بمفتاحك. توفر الشواحن مش لحظي."
+                "بيانات الخريطة: \u00a9 مساهمو OpenStreetMap وOpenFreeMap. صور القمر الصناعي: EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2025)، برخصة CC BY-NC-SA 4.0 (استخدام غير تجاري). الشواحن: Open Charge Map (CC BY 4.0) وOpenStreetMap. المرور: TomTom بمفتاحك. توفر الشواحن مش لحظي."
             ).setPositiveButton("حسناً", null).show()
             return
         }
@@ -2543,7 +2543,7 @@ class MapActivity : Activity() {
             "6. Speed camera warnings (banner + beep) come from the same map data; toggle in Advanced. Charger data updates (Open Charge Map) are in Advanced too.\n" +
             "6. On the road: the passenger sets the route, the driver does not touch the screen. Stop ends guidance. If the cluster stays stuck: force-stop the app and cycle ignition.\n\n" +
             "Voice prompts: Arabic voice trained on ClArTTS (CC BY 4.0, clartts.com); English voice from the Piper voice datasets (CC0); both generated with Piper (github.com/OHF-Voice/piper1-gpl).\n" +
-            "Map data: \u00a9 OpenStreetMap contributors, OpenFreeMap. Satellite imagery: Source: Esri, Vantor, Earthstar Geographics, and the GIS User Community. Chargers: Open Charge Map (CC BY 4.0) and OpenStreetMap. Traffic: TomTom, with your own key. Charger availability is not live."
+            "Map data: \u00a9 OpenStreetMap contributors, OpenFreeMap. Satellite imagery: EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2025), under CC BY-NC-SA 4.0 (non-commercial). Chargers: Open Charge Map (CC BY 4.0) and OpenStreetMap. Traffic: TomTom, with your own key. Charger availability is not live."
         ).setPositiveButton("OK", null).show()
     }
 

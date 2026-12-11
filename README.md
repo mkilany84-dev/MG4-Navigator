@@ -5,7 +5,7 @@ screen and sends turn-by-turn instructions to the driver's instrument cluster.
 
 Built for one car, shared in case it is useful for another one. Not affiliated with MG or SAIC.
 
-- Version: 1.0 (build 38), the first stable public release. The source tree builds the same app as a personal variant
+- Version: 1.0 (build 39), the first stable public release. The source tree builds the same app as a personal variant
   too; the only difference is that the public build carries no API keys and each user enters their own.
 - Package: `com.mkilany.nav`
 - Requires: Android 5.0 or newer (minSdk 21), confirmed working on an MG4 SWI68 R67 running Android 9
@@ -20,7 +20,8 @@ The APK is in the **Releases** section of this repository, not in the source tre
 ## What it does
 
 **Map**
-- OpenStreetMap data, with a clean day style and a night style built for reading at a glance in a car.
+- OpenStreetMap data, with a clean day style and a night style built for reading at a glance in a car, plus a
+  satellite style (needs internet).
 - Automatic day/night switching from the car's own light reading, or pinned to Day or Night in the settings.
 - Street and place names prefer Arabic when the map data has an Arabic name, and fall back to the local name.
 - Heading-up 3D view while driving, or flat north-up.
@@ -70,7 +71,7 @@ The APK is in the **Releases** section of this repository, not in the source tre
 4. If the unit says **"There was a problem parsing the package"**, copy the APK to the head unit's internal storage and
    install it from there. This unit has refused installs straight from some sticks even when the file is intact.
 5. Verify the file first: the byte size and SHA-256 of every release are on its release page.
-   On Windows: `certutil -hashfile MG4Nav-1.0-38.apk SHA256`.
+   On Windows: `certutil -hashfile MG4Nav-1.0-39.apk SHA256`.
 
 Notes
 - The APK is signed with the platform key of this head unit family. That is what makes the unit accept it; a normal
@@ -106,8 +107,9 @@ Notes
   are untested.
 - **The interface is sized in raw pixels** for this unit's screen. On a different resolution the buttons may look too
   large or too small.
-- **The satellite style needs internet.** It draws Esri World Imagery, which is not stored offline, so it is blank
-  without a hotspot. The offline vector map does not need it.
+- **The satellite style needs internet.** It draws Sentinel-2 cloudless imagery from EOxCloudless, which is not stored
+  offline, so it is blank without a hotspot. The offline vector map does not need it. The imagery is about 10 m per
+  pixel, so it is for orientation, not street detail: use the vector styles for streets and turns.
 - **Live traffic and TomTom search need your own TomTom key.** Paste one in Settings > Map and the traffic layer and
   TomTom online search switch on; without a key the app searches the local index, then Photon, then Nominatim, and draws
   no traffic. The key stays on the device.
@@ -147,7 +149,7 @@ carries no key of anybody's, and each user who wants those features enters their
 To reproduce the 1.0 public release exactly, use the script in the tree:
 
 ```bash
-./build.sh public     # versionName 1.0, versionCode 38, no keys, applicationId com.mkilany.nav
+./build.sh public     # versionName 1.0, versionCode 39, no keys, applicationId com.mkilany.nav
 ```
 
 and for the personal variant, with your own keys from `keys.local.properties`:
@@ -171,8 +173,9 @@ key will not install on the car.
 - Place search: Photon, using OpenStreetMap data, with Nominatim as a fallback. Both are used within their public
   usage policies.
 - Routing: public OSRM-compatible servers, plus a local routing graph for offline use.
-- Satellite imagery: Source: Esri, Vantor, Earthstar Geographics, and the GIS User Community, served by the Esri
-  World Imagery map service.
+- Satellite imagery: EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2025), served by EOX IT Services GmbH as a WMTS tile layer. That layer is licensed
+  **CC BY-NC-SA 4.0**, which allows non-commercial use only: this app is free, with no ads and no payment of any kind.
+  It is a cloudless Sentinel-2 mosaic of about 10 m per pixel, so it is for orientation, not street detail.
 - Chargers: Open Charge Map, CC BY 4.0, with per-point data from its contributors.
 - Speed cameras and speed limits: derived from OpenStreetMap data.
 - Map rendering: MapLibre Native for Android (BSD-2-Clause).
@@ -191,7 +194,7 @@ key will not install on the car.
 
 تطبيق ملاحة لشاشة MG4 (وحدة SWI68 R67، أندرويد 9): خريطة على شاشة الوسط، وإرشاد اللفات على شاشة العدادات.
 
-- الإصدار 1.0 (بناء 38)، أول إصدار مستقر، اسم الحزمة `com.mkilany.nav`
+- الإصدار 1.0 (بناء 39)، أول إصدار مستقر، اسم الحزمة `com.mkilany.nav`
 - مجاني، بدون إعلانات أو حسابات
 - ملف الـ APK موجود في صفحة **Releases** وليس داخل الكود
 
